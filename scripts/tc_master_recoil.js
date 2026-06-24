@@ -2,16 +2,19 @@
     if (!mapi) return;
 
     // ==========================================
-    // إعدادات التحكم - تحكم هنا في "قوة" السحب
+    // إعدادات التحكم المتقدمة - محصنة ضد "الجيتر" و "محاكاة اللمس"
     // ==========================================
     const CONFIG = {
-        timing: 40,             // الوقت المثالي (40ms) لمنع الانزلاق والتسارع
-        initialForce: 0.85,     // القوة عند أول رصاصة (الركلة الأولى)
-        normalForce: 1.15,      // القوة أثناء الرش المستمر
-        boostedForce: 1.35,     // قوة إضافية بعد 2.5 ثانية (للرصاصات الأخيرة المتشتتة)
-        horizontalForce: 0.0,   // صفر تماماً لإيقاف التضخم الأفقي
-        rampUpDuration: 400,    // مدة الوصول من القوة الأولى إلى الأساسية (بالملي ثانية)
-        boostDelay: 2500,       // متى يبدأ السلاح بالتشتت الصعب (بالملي ثانية)
+        timing: 40,             // الوقت الذهبي (ثابت دائماً لمنع التسارع)
+        initialForce: 0.82,
+        normalForce: 1.12,
+        boostedForce: 1.32,
+        horizontalForce: 0.0,
+
+        // تقنيات متقدمة ضد تضخم المحاكي:
+        dampingFactor: 0.15,    // معامل التخميد: يجعل السحب "ناعم" كأنه يد بشرية وليس "نبضات قاسية"
+        rampUpDuration: 500,
+        boostDelay: 2800,
     };
 
     // ==========================================
@@ -22,46 +25,54 @@
 
     let startTime = Date.now();
     let forceAccumulator = 0;
+    let smoothedForce = CONFIG.initialForce; // نقطة البداية للتنعيم
 
-    // حلقة التحكم
     while (true) {
         let loopStart = Date.now();
         let elapsed = loopStart - startTime;
 
-        // 1. حساب القوة المطلوبة (Dynamic Recoil Curve)
-        let targetForce;
+        // 1. حساب القوة "الخام" (Raw Target)
+        let rawTarget;
         if (elapsed < CONFIG.rampUpDuration) {
-            // تصاعد ناعم من الركلة الأولى للأساسية
-            targetForce = CONFIG.initialForce + (CONFIG.normalForce - CONFIG.initialForce) * (elapsed / CONFIG.rampUpDuration);
+            rawTarget = CONFIG.initialForce + (CONFIG.normalForce - CONFIG.initialForce) * (elapsed / CONFIG.rampUpDuration);
         } else if (elapsed < CONFIG.boostDelay) {
-            targetForce = CONFIG.normalForce;
+            rawTarget = CONFIG.normalForce;
         } else {
-            targetForce = CONFIG.boostedForce;
+            rawTarget = CONFIG.boostedForce;
         }
 
-        // 2. السحر: نظام الخزان التراكمي (Force Accumulator)
-        // المحاكي يخطئ في قراءة الفواصل (مثل 1.2)، لذا نجمعها ونرسل أرقام صحيحة فقط (1 أو 2)
-        // هذا يمنع "تضخم" الارتداد ويجعله ناعم جداً مثل الماوس الحقيقي
-        forceAccumulator += targetForce;
+        // 2. تطبيق التنعيم (Damping) لتجاوز محاكاة اللمس (Touch Simulation)
+        // بدلاً من القفز مباشرة للقوة الجديدة، نتحرك نحوها ببطء (Linear Interpolation)
+        // هذا يجعل المحاكي لا يشعر بوجود "سكربت" يضغط بقوة فجائية، فيقلل من تضخيم الارتداد
+        smoothedForce = smoothedForce + (rawTarget - smoothedForce) * CONFIG.dampingFactor;
+
+        // 3. نظام الخزان التراكمي (Force Accumulator)
+        // لضمان إرسال أرقام صحيحة (1, 2) تمنع أخطاء التقريب داخل المحاكي
+        forceAccumulator += smoothedForce;
         let currentPull = Math.floor(forceAccumulator);
         forceAccumulator -= currentPull;
 
-        // 3. تنفيذ السحب (أفقي 0 لتثبيت السلاح في المنتصف)
+        // 4. تنفيذ السحب (أفقي ثابت 0)
         mapi.startsimpleaimpar(CONFIG.horizontalForce, currentPull, CONFIG.timing);
 
-        // 4. تعويض الوقت الصارم (Time Compensation)
-        // يضمن أن كل دورة هي 40ms بالضبط، مما يلغي "التسارع" الناتج عن تأخر المعالجة
+        // 5. تعويض الوقت الصارم (Time Compensation)
         let executionTime = Date.now() - loopStart;
         let actualSleep = CONFIG.timing - executionTime;
 
-        // فحص ما إذا كان المستخدم لا يزال ضاغطاً (لإيقاف السكربت فوراً)
+        // فحص حالة الضغط
         if (mapi.keyispress && !mapi.keyispress()) break;
 
         mapi.sleep(actualSleep > 0 ? actualSleep : 1);
 
-        // أمان: التوقف بعد 12 ثانية (أطول من أي مخزن رصاص)
         if (elapsed > 12000) break;
     }
 
     if (mapi.releasegunpress) mapi.releasegunpress();
 })();
+
+/*
+💡 نصيحة تقنية للمستخدم:
+لأفضل أداء، يرجى تعطيل خاصية "Randomness" أو "Jitter" داخل إعدادات المحاكي نفسه.
+السكربت الآن يحتوي على نظام "تخميد" (Damping) ذاتي، وهذا يغنيك عن إعدادات المحاكي
+التي قد تسبب تضارباً (Conflict) وتؤدي لتضخم الارتداد.
+*/
